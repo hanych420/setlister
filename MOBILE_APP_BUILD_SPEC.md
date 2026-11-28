@@ -1,6 +1,6 @@
 # Setlister — živá specifikace a prompt pro iOS / Android
 
-> Stav specifikace: 0.14.0 · aktualizováno 22. 11. 2026
+> Stav specifikace: 0.14.1 · aktualizováno 28. 11. 2026
 >
 > Tento soubor je součást produktu. Při každé funkční, vizuální nebo API změně webu musí být aktualizován ve stejném commitu. Je zdrojem pravdy pro budoucí nativní aplikace.
 >
@@ -11,6 +11,10 @@
 Vytvoř produkční mobilní aplikaci **Setlister** pro iOS a Android. Aplikace nesmí být samostatná lokální kopie webu: používá stejný účet, kapely, předplatné a cloudová data jako web `https://app.setlister.cz`. Uživatel musí po přihlášení vidět stejný repertoár a stejné setlisty na webu, iPhonu i Androidu. Offline režim smí držet lokální cache, ale server je zdroj pravdy a konflikty se řeší pomocí revize kapely.
 
 Dodrž české texty, tmavý vizuál, primární limetkovou barvu `#D9FF43`, velkou typografii, zaoblené plochy a vysokou čitelnost. Nepoužívej emoji jako produktové ikony. UI musí fungovat i na malém telefonu, podporovat Dynamic Type / zvětšené písmo a běžné accessibility popisky.
+
+Na telefonu skládej formuláře do jednoho sloupce. Datum, čas, fakturační údaje a poznámky potřebují samostatné čitelné popisky a dostatečně velké plochy pro dotyk. Nabídky výběru a našeptávač místa na webu posouvají další pole pod sebe. Dialog umožňuje odrolovat k poslednímu poli i k uložení při zobrazené klávesnici. Ve zkoušce zůstává ovládání metronomu dostupné i v režimu celé obrazovky.
+
+Hromadná úprava na telefonu zobrazuje každou skladbu jako kartu s popsanými poli pro název, album, délku, BPM, energii, roli a společné štítky. Na širší obrazovce zůstává tabulka. Uložení vybraných skladeb používá stejné rozhraní na všech velikostech obrazovky. Při přechodu do jiné sekce na telefonu otevři její začátek.
 
 ### Produktový účel
 

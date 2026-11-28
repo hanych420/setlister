@@ -435,3 +435,142 @@ dialog.live-focus-dialog {
   .live-toolbar .live-position {flex-basis:100%}
   .live-start-card {min-height:220px}
 }
+
+.bulk-mobile-label {display:none}
+
+@media screen and (max-width: 1020px) {
+  .workspace-grid {grid-template-columns:minmax(0,1fr)}
+}
+
+@media screen and (max-width: 900px) {
+  .header-band,.band-switcher,.view-header > *, .dialog-form > *, .dialog-form fieldset {min-width:0}
+  .band-switcher {max-width:100%}
+  .band-switcher > span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .band-switcher img,.user-area {flex-shrink:0}
+  .sidebar {overscroll-behavior-inline:contain}
+  .workspace-main :is(.song-item,.set-item,.repertoire-row,.task-row,.member,.event-card,.mail-answer) {
+    overflow-wrap:anywhere;
+  }
+  .workspace-main label,.dialog-form label,.auth-form label,.choice-card label {min-width:0}
+}
+
+@media screen and (max-width: 700px) {
+  /* The dialog scrolls as a whole so fields and their actions stay reachable with the keyboard open. */
+  dialog:not(.live-focus-dialog,.date-picker) {
+    width:calc(100% - 20px);
+    max-height:calc(100vh - 20px);
+    max-height:calc(100dvh - 20px);
+    padding:16px;
+    overflow:auto;
+    scroll-padding-block:12px;
+  }
+  .dialog-heading {gap:8px}
+  .dialog-heading button {min-width:44px;min-height:44px;flex:none}
+  .dialog-actions {flex-wrap:wrap}
+  .dialog-actions > button {min-width:max-content;padding-inline:14px}
+  .dialog-form,.form-grid,.calendar-entry-dates,.repertoire-form,.task-form {gap:14px}
+  .dialog-form :is(.form-grid,.calendar-entry-dates,.member-fields,.personal-note-card .form-grid),
+  .workspace-main :is(.repertoire-form,.task-form,.task-filters) {
+    grid-template-columns:minmax(0,1fr);
+  }
+  .dialog-form label,.date-field,.task-form label,.repertoire-form label,.compact-field {
+    font-size:.8rem;
+    line-height:1.35;
+  }
+  :is(.workspace-main,dialog,.auth-form,.choice-card)
+  :is(input:not([type=checkbox],[type=radio],[type=file],[type=range],[type=hidden]),textarea) {
+    min-width:0;
+    font-size:16px;
+    line-height:1.35;
+  }
+  :is(.dialog-form,.task-form,.repertoire-form,.mail-composer,.event-gear-input)
+  :is(input:not([type=checkbox],[type=radio],[type=file],[type=range],[type=hidden]),textarea) {
+    width:100%;
+    min-height:44px;
+  }
+  .dialog-form .date-control input[type=text] {min-width:0}
+  .date-control {grid-template-columns:minmax(0,1fr) 44px}
+  .date-control button {min-height:44px}
+  .dialog-form .check-row input[type=checkbox],.option-card input[type=checkbox] {
+    appearance:auto;
+    padding:0;
+  }
+  .workspace-main .title-input {font-size:clamp(1.9rem,8vw,2.6rem);line-height:1.15}
+  .workspace-main .search-input {height:44px}
+  .workspace-main .number-with-suffix input {flex:1;width:100%!important;padding:0 7px 0 11px!important}
+  .set-toolbar .number-with-suffix {min-height:44px}
+  .set-toolbar .check-row input[type=checkbox] {width:18px;height:18px}
+  .view-header {flex-wrap:wrap;align-items:start;gap:14px;margin-bottom:20px}
+  .view-header h1 {overflow-wrap:anywhere}
+  .view-header .button-row {margin-top:0}
+  .view-header .button-row > button {width:auto;flex:1 1 150px}
+  .view-header .set-title-block {flex:1 1 230px}
+  .view-header .duration {margin-inline-start:auto}
+  .custom-select,.toolbar-group .custom-select {min-width:0}
+  .workspace-main .custom-select-trigger,dialog .custom-select-trigger {
+    min-height:44px;
+    padding-block:8px;
+    font-size:.88rem;
+    line-height:1.35;
+    overflow-wrap:anywhere;
+  }
+  .custom-select-trigger > span {min-width:0}
+  .custom-select-trigger > i {flex:none}
+  .custom-select.open .custom-select-menu,.bulk-song-table .custom-select.open .custom-select-menu {
+    position:static;
+    max-height:min(230px,38vh);
+    margin-top:6px;
+    overscroll-behavior:contain;
+    box-shadow:none;
+  }
+  .custom-select-option {
+    min-height:44px;
+    padding-block:6px;
+    font-size:.85rem;
+    white-space:normal;
+    overflow-wrap:anywhere;
+  }
+  .venue-options {position:static;width:100%;margin-top:0;box-shadow:none}
+  .venue-options li {min-height:44px}
+  .invoice-ico button {min-height:44px}
+  .mail-composer textarea {min-height:84px}
+  .mail-quick-prompts button,.mail-composer button {min-height:44px}
+  .mail-message > p,.mail-answer {font-size:.87rem}
+}
+
+@media screen and (max-width: 600px) {
+  .view-header .set-title-block {flex-basis:100%}
+  .workspace-main .toolbar-group {align-items:stretch}
+  .workspace-main .toolbar-group .compact-field {flex:1 1 125px}
+  .set-item .row-actions {flex-wrap:wrap}
+  .repertoire-row {grid-template-columns:minmax(0,1fr) auto}
+  .saved-setlists {grid-template-columns:minmax(0,1fr)}
+  .saved-setlists article {gap:8px}
+  .saved-setlists strong {overflow-wrap:anywhere}
+  .saved-actions {flex-shrink:0}
+  .live-focus-dialog .metronome-controls > button {min-height:44px}
+
+  /* Keep the table on desktop and put each song's labelled controls in a card on phones. */
+  .bulk-song-scroll {max-height:none;overflow:visible;border:0}
+  .bulk-song-table,.bulk-song-table tbody {display:block;min-width:0}
+  .bulk-song-table thead {display:none}
+  .bulk-song-table tr {
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:12px;
+    margin-bottom:10px;
+    border:1px solid var(--line);
+    border-radius:12px;
+    padding:12px;
+    background:var(--raised);
+  }
+  .bulk-song-table tr:last-child {margin-bottom:0}
+  .bulk-song-table tr > td:nth-child(n) {display:grid;align-content:start;gap:5px;width:auto;border:0;padding:0}
+  .bulk-song-table td:first-child,.bulk-song-table td:last-child {grid-column:1/-1}
+  .bulk-mobile-label {display:block;color:var(--muted);font-size:.8rem;font-weight:750}
+}
+
+@media screen and (max-width: 380px) {
+  .library-filters,.readiness-filters {grid-template-columns:minmax(0,1fr)}
+  .invoice-ico > div {display:grid;grid-template-columns:minmax(0,1fr)}
+}

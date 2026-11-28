@@ -568,6 +568,10 @@
       const inputs = {};
       for (const [key, label] of Object.entries(labels)) {
         const cell = document.createElement("td");
+        const caption = document.createElement("span");
+        caption.className = "bulk-mobile-label";
+        caption.textContent = label;
+        caption.setAttribute("aria-hidden", "true");
         const input = document.createElement(key === "role" ? "select" : key === "tags" ? "textarea" : "input");
         input.setAttribute("aria-label", label + " – " + song.title);
         if (key === "role") {
@@ -579,7 +583,7 @@
         if (["duration", "energy", "bpm"].includes(key)) input.inputMode = "numeric";
         if (key === "duration") input.placeholder = "3:30";
         input.value = initial[key];
-        cell.append(input);
+        cell.append(caption, input);
         row.append(cell);
         inputs[key] = input;
       }
@@ -724,12 +728,13 @@
   }
   function savedSetlistById(id) { return workspace?.state.savedSetlists.find(set => set.id === id) || null; }
   function showAppView(name) {
+    const current = document.querySelector("[data-view].active");
     document.querySelectorAll("[data-view]").forEach(item => item.classList.toggle("active", item.dataset.view === name));
     document.querySelectorAll("[data-app-view]").forEach(view => view.classList.toggle("active", view.dataset.appView === name));
-    if (name === "agent") {
-      window.scrollTo(0, 0);
-      loadMailAgentStatus();
+    if (name === "agent" || (current?.dataset.view !== name && matchMedia("(max-width: 900px)").matches)) {
+      window.scrollTo({ top: 0, behavior: "instant" });
     }
+    if (name === "agent") loadMailAgentStatus();
     if (!workspace) return;
     if (name === "live") {
       renderRehearsalPlanner();

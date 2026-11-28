@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.14.1
+
+- Mobilní formuláře a dialogy mají čitelnější popisky, větší dotykové plochy a rozložení bez vodorovného posouvání. Nabídky výběru a našeptávač koncertních míst se rozbalují mezi poli.
+- Hromadná úprava repertoáru na telefonu zobrazuje každou skladbu na vlastní kartě. Přechod do jiné sekce otevře její začátek.
+
 ## 0.14.0
 
 - Administrace platformy zobrazuje počty účtů, kapel, členství a pódiových profilů. Nabízí vyhledávání, diagnostiku Gmailu a pohled na setlisty, repertoár a osobní pokyny zvoleného uživatele pouze ke čtení.
