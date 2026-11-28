@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.0
+
+- Offline režim stáhne uložený setlist a osobní pokyny do zařízení. Podporuje místní listování a metronom.
+- Koncerty mají generátor stageplanu, očíslované vstupy, odposlechy a odvolatelný odkaz na tisknutelný technický rider.
+- Vyúčtování zahrnuje nastavitelná kapelní i jednorázová auta, výpočet nákladů na palivo, další výdaje a evidenci vyplacených podílů.
+
 ## 0.14.1
 
 - Mobilní formuláře a dialogy mají čitelnější popisky, větší dotykové plochy a rozložení bez vodorovného posouvání. Nabídky výběru a našeptávač koncertních míst se rozbalují mezi poli.

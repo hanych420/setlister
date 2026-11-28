@@ -9,7 +9,7 @@
   <link rel="icon" href="/brand/logo-mark.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/icon-192.png">
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/styles.css?v=0.14.1">
+  <link rel="stylesheet" href="/styles.css?v=0.15.0">
 </head>
 <body>
   <header class="app-header">
@@ -147,6 +147,12 @@
           <header class="view-header"><div><p class="eyebrow">Live režim</p><h1>Zkouška</h1></div><span class="live-sync-state" id="liveSyncState">Metronom je zastavený</span></header>
           <h2 class="live-stage-heading">Společné hraní</h2>
           <div class="live-setup"><label>Setlist<select id="liveSetSelect"></select></label><button class="primary-button" id="startLiveSet" type="button">Spustit jako vedoucí</button><button class="quiet-button" id="stopLiveSet" type="button" hidden>Ukončit společný set</button><p><span id="liveLeaderState">Nikdo právě nevede set.</span><br>Osobní pohled: <strong id="liveMemberName">—</strong></p></div>
+          <div class="offline-controls">
+            <button class="secondary-button compact" id="toggleOfflineSet" type="button" aria-pressed="false">Offline režim</button>
+            <button class="quiet-button compact offline-info" id="offlineInfo" type="button" aria-label="Jak funguje offline režim" aria-expanded="false" aria-controls="offlineHelp">i</button>
+            <p id="offlineHelp" hidden>Při slabém internetu zapni offline režim. Vybraný setlist a tvoje pokyny se uloží do tohoto zařízení, takže mezi skladbami můžeš listovat i bez internetu. Klik poběží samostatně na tvém zařízení.</p>
+            <p id="offlineStatus" role="status"></p>
+          </div>
           <div class="live-song-shell" id="liveEmpty">
             <div class="live-song-card live-start-card"><p>Společné hraní</p>
               <h2>Připraveno ke zkoušce</h2><p id="liveEmptyHint">Vyber uložený setlist a spusť zkoušku.</p>
@@ -161,7 +167,7 @@
             </div>
             <div class="live-song-shell">
               <button class="live-arrow" id="livePrevious" type="button" aria-label="Předchozí skladba">←</button>
-              <article class="live-song-card" id="liveSongCard" tabindex="0" aria-keyshortcuts="ArrowLeft ArrowRight Space">
+              <article class="live-song-card" id="liveSongCard" tabindex="0" aria-keyshortcuts="ArrowLeft ArrowRight Space Enter">
                 <p id="liveSongRole"></p>
                 <div class="tuning-cue" id="liveTuning" hidden></div>
                 <h2 id="liveSongTitle">Skladba</h2>
@@ -282,6 +288,12 @@
                 <p id="defaultGearStatus" class="form-status" role="status"></p>
                 <ul id="defaultGearTags" class="event-gear-tags" aria-label="Výchozí výbava"></ul>
               </form>
+            </article>
+            <article class="settings-card">
+              <h2>Kapelní auta</h2>
+              <p>Ulož auta a jejich spotřebu pro výpočet nákladů na cestu ke koncertu.</p>
+              <div id="bandVehicles"></div>
+              <button type="button" class="secondary-button compact" id="addBandVehicle">Přidat auto</button>
             </article>
             <article class="settings-card invoice-settings">
               <h2>Fakturace koncertů</h2>
@@ -459,8 +471,50 @@
 
   <div id="printRoot" aria-hidden="true"></div>
   <div class="toast" id="appToast" role="status" aria-live="polite"></div>
-  <script src="/planning.js?v=0.14.1"></script>
-  <script src="/legacy-import.js?v=0.14.1"></script>
-  <script src="/app.js?v=0.14.1"></script>
+  <dialog id="vehicleDialog">
+    <div class="dialog-heading"><h2 id="vehicleTitle">Kapelní auto</h2><button type="button" data-close-dialog="vehicleDialog" aria-label="Zavřít">×</button></div>
+    <form class="dialog-form" id="vehicleForm">
+      <label>Název auta<input name="vehicleName" maxlength="100" required></label>
+      <label>Spotřeba (l / 100 km)<input name="consumption" type="number" min="0.1" max="100" step="0.1" inputmode="decimal" required></label>
+      <div class="dialog-actions"><button class="primary-button" type="submit">Uložit auto</button></div>
+    </form>
+  </dialog>
+  <dialog id="settlementDialog" class="wide-dialog">
+    <div class="dialog-heading"><h2>Vyúčtování koncertu</h2><button type="button" data-close-dialog="settlementDialog" aria-label="Zavřít">×</button></div>
+    <form class="dialog-form" id="settlementForm">
+      <p id="settlementEvent"></p>
+      <section><h3>Doprava</h3><p class="field-help">Zadej celkovou trasu každého auta včetně návratu a cenu za litr v měně koncertu.</p>
+        <div id="settlementTrips" class="production-rows"></div>
+        <div class="production-actions"><label>Kapelní auto<select id="settlementVehicle"></select></label><button class="secondary-button compact" type="button" id="addSavedTrip">Přidat vybrané</button><button class="secondary-button compact" type="button" id="addOneOffTrip">Přidat jednorázové auto</button></div>
+      </section>
+      <section><h3>Další výdaje</h3><div id="settlementExpenses" class="production-rows"></div><button class="secondary-button compact" type="button" id="addSettlementExpense">Přidat výdaj</button></section>
+      <section><h3>Rozdělení honoráře</h3><p class="field-help">Zbytek po odečtení výdajů se rozdělí rovným dílem. Zaškrtni vyplacené podíly.</p><div id="settlementPeople" class="production-rows"></div></section>
+      <div id="settlementTotals" class="production-totals" aria-live="polite"></div>
+      <div class="dialog-actions"><button class="secondary-button" type="button" data-close-dialog="settlementDialog">Zrušit</button><button class="primary-button" type="submit">Uložit vyúčtování</button></div>
+    </form>
+  </dialog>
+  <dialog id="stagePlanDialog" class="wide-dialog stage-plan-dialog">
+    <div class="dialog-heading"><div><p class="form-kicker">Pro zvukaře</p><h2>Stageplan koncertu</h2></div><button type="button" data-close-dialog="stagePlanDialog" aria-label="Zavřít">×</button></div>
+    <form class="dialog-form" id="stagePlanForm">
+      <div class="form-grid"><label>Název dokumentu<input name="planTitle" maxlength="120" required></label><label class="wide">Technický kontakt<input name="contact" maxlength="160" placeholder="Jméno, telefon nebo e-mail"></label></div>
+      <section class="stage-preview"><h3>Rozmístění kapely</h3><p class="field-help">Přetáhni kartu do jiné zóny nebo změň polohu v seznamu. Levou a pravou stranu ber z pohledu publika.</p>
+        <div id="stagePlanGrid" class="stage-grid"></div><p class="stage-audience">Publikum</p>
+      </section>
+      <section><h3>Osazení pódia</h3><div id="stagePlanPeople" class="production-rows"></div><button class="secondary-button compact" id="addStagePosition" type="button">Přidat pozici</button></section>
+      <label>Seznam vstupů <small>Jeden vstup na řádek. Na výstupu se automaticky očíslují.</small><textarea name="inputs" maxlength="2400" rows="5"></textarea></label>
+      <label>Technické požadavky<textarea name="notes" maxlength="1600" rows="3" placeholder="Např. napájení, DI boxy nebo umístění odposlechů"></textarea></label>
+      <div class="dialog-actions"><button type="submit" class="primary-button">Uložit stageplan</button></div>
+    </form>
+    <section id="stageSharing" class="stage-sharing">
+      <h3>Sdílení se zvukařem</h3><p class="field-help">Kdokoli s odkazem uvidí uložený stageplan, datum, místo a čas zvukovky. Nový odkaz nahradí předchozí.</p>
+      <div class="production-actions"><button class="secondary-button compact" id="publishStagePlan" type="button">Vytvořit odkaz</button><button class="quiet-button compact" id="revokeStagePlan" type="button" hidden>Zneplatnit odkaz</button></div>
+      <div class="production-actions" id="stageLinkActions" hidden><label>Odkaz pro zvukaře<input id="stageLink" type="url" readonly></label><button class="secondary-button compact" id="copyStageLink" type="button">Kopírovat</button><a class="secondary-button compact" id="previewStageLink" target="_blank" rel="noreferrer">Otevřít k tisku</a></div>
+      <p id="stageShareStatus" class="form-status" role="status"></p>
+    </section>
+  </dialog>
+
+  <script src="/planning.js?v=0.15.0"></script>
+  <script src="/legacy-import.js?v=0.15.0"></script>
+  <script src="/app.js?v=0.15.0"></script>
 </body>
 </html>

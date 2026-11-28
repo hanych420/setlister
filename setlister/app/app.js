@@ -60,6 +60,8 @@
   const selectedBulkSongs = new Set();
   let bulkSongEdit = null;
   let smartOrderDraft = [];
+  const OFFLINE_SET_KEY = "setlister-offline-set-v1";
+  let offlineSet = null;
   let liveSongIds = [];
   let liveSongIndex = 0;
   let liveSwipeStart = null;
@@ -257,7 +259,22 @@
   }
   async function refreshSession() {
     if (passwordResetToken) { setScreen("auth"); return; }
-    try { await updateSession(await api("/session")); } catch (_) { session = null; workspace = null; setScreen("auth"); }
+    try {
+      const snapshot = readOfflineSet();
+      const payload = await api("/session", snapshot && AbortSignal.timeout ? { signal: AbortSignal.timeout(4500) } : {});
+      if (snapshot?.userId !== payload.user?.id) localStorage.removeItem(OFFLINE_SET_KEY);
+      await updateSession(payload);
+    } catch (error) {
+      session = null;
+      workspace = null;
+      if (!error.status && readOfflineSet()) {
+        setScreen("workspace");
+        enterOfflineSet(readOfflineSet());
+        return;
+      }
+      if (error.status === 401) localStorage.removeItem(OFFLINE_SET_KEY);
+      setScreen("auth");
+    }
   }
   async function loadWorkspace() {
     if (!activeBandId) return;
@@ -696,6 +713,7 @@
     changed();
   }
   function renderSettings() {
+    renderVehicles();
     elements.inviteCode.textContent = workspace.band.inviteCode; elements.settingsBandName.textContent = workspace.band.name;
     elements.memberList.replaceChildren(...workspace.state.members.map(member => {
       const row = document.createElement("div"); row.className = "member"; const info = document.createElement("div"); const name = document.createElement("strong"); name.textContent = member.name; const instruments = document.createElement("small"); const instrumentNames = member.instruments.map(item => item.name); instruments.textContent = [...instrumentNames, ...(member.vocals ? ["Zpěv"] : []), "Výchozí: " + memberInstrument(member, member.defaultInstrumentId || "none").name].join(" · "); info.append(name, instruments);
@@ -1482,6 +1500,10 @@
       style: "currency", currency: /^[A-Z]{3}$/.test(event.feeCurrency || "") ? event.feeCurrency : "CZK",
     }).format(event.feeAmount);
     const details = [event.contactName ? "Kontakt: " + event.contactName + (event.contactPhone ? " · " + event.contactPhone : "") : "", fee ? "Honorář: " + fee : "", event.note || ""].filter(Boolean); if (details.length) { const detail = document.createElement("div"); detail.className = "event-practical"; detail.replaceChildren(...details.map(text => { const line = document.createElement("p"); line.textContent = text; return line; })); card.append(detail); }
+    const production = mailNode("div", "production-actions");
+    production.append(productionButton("Stageplan", () => openStagePlan(event)),
+      productionButton("Vyúčtování", () => openSettlement(event)));
+    card.append(production);
     const set = eventSetlist(event); if (set) { const setButton = document.createElement("button"); setButton.type = "button"; setButton.className = "event-setlist-link"; setButton.innerHTML = `<span>SETLIST</span><strong>${escapeText(set.name)}</strong><small>${set.songIds.length} skladeb →</small>`; setButton.addEventListener("click", () => loadSavedSetlist(set.id)); card.append(setButton); }
     else { const missing = document.createElement("p"); missing.className = "event-missing-set"; missing.textContent = "Bez přiřazeného setlistu"; card.append(missing); }
     if (history && hasEventPerformance(event)) {
@@ -1534,6 +1556,361 @@
     return card;
   }
   function escapeText(value) { const span = document.createElement("span"); span.textContent = String(value || ""); return span.innerHTML; }
+  function productionButton(label, action) {
+    const button = mailNode("button", "secondary-button compact", label);
+    button.type = "button";
+    button.addEventListener("click", action);
+    return button;
+  }
+
+  function productionField(label, value, options = {}) {
+    const field = mailNode("label", "", label);
+    const input = document.createElement("input");
+    Object.assign(input, options);
+    input.value = value ?? "";
+    field.append(input);
+    return { field, input };
+  }
+
+  let vehicleId = "";
+  let productionEventId = "";
+  let stagePositions = [];
+  let stageDragIndex = null;
+  let stageSaved = false;
+  let stageSharePending = false;
+
+  function vehicles() { return workspace.state.bandProfile.vehicles ||= []; }
+
+  function openVehicle(vehicle) {
+    vehicleId = vehicle?.id || "";
+    const form = elements.vehicleForm;
+    form.elements.vehicleName.value = vehicle?.name || "";
+    form.elements.consumption.value = vehicle?.consumption ?? "";
+    elements.vehicleDialog.showModal();
+  }
+
+  function renderVehicles() {
+    elements.bandVehicles.replaceChildren(...vehicles().map(vehicle => {
+      const row = mailNode("div", "member");
+      row.append(mailNode("strong", "", vehicle.name + " · " + vehicle.consumption + " l / 100 km"),
+        productionButton("Upravit", () => openVehicle(vehicle)),
+        productionButton("Odebrat", () => {
+          workspace.state.bandProfile.vehicles = vehicles().filter(item => item.id !== vehicle.id);
+          changed();
+        }));
+      return row;
+    }));
+    elements.addBandVehicle.disabled = vehicles().length >= 40;
+  }
+
+  elements.addBandVehicle.addEventListener("click", () => openVehicle());
+  elements.vehicleForm.addEventListener("submit", event => {
+    event.preventDefault();
+    const data = formPayload(event.currentTarget);
+    const name = data.vehicleName.trim();
+    if (!name) { showToast("Zadej název auta."); return; }
+    const vehicle = vehicles().find(item => item.id === vehicleId);
+    const record = { name, consumption: Number(data.consumption) };
+    if (vehicle) Object.assign(vehicle, record);
+    else if (vehicles().length < 40) vehicles().push({ id: uid("car"), ...record });
+    elements.vehicleDialog.close();
+    changed();
+  });
+
+  function productionEvent() { return workspace?.state.events.find(event => event.id === productionEventId); }
+
+  function tripCost(trip) {
+    return Math.round(trip.kilometres * trip.consumption * trip.price);
+  }
+
+  function settlementMoney(cents) {
+    return new Intl.NumberFormat("cs-CZ", { style: "currency", currency: productionEvent().feeCurrency || "CZK" }).format(cents / 100);
+  }
+
+  const numberOptions = (max, min = 0) => ({ type: "number", min, max, step: 0.01, inputMode: "decimal", required: true });
+
+  function addSettlementRow(root, record, fields) {
+    if (root.children.length >= 40) { showToast("V této části může být nejvýše 40 položek."); return; }
+    const row = mailNode("div", "production-row");
+    row.record = record;
+    for (const [key, caption, options] of fields) {
+      const { field, input } = productionField(caption, record[key], options);
+      input.addEventListener("input", () => {
+        record[key] = input.type === "number" ? Number(input.value) : input.value;
+        updateSettlementTotals();
+      });
+      row.append(field);
+    }
+    if (root === elements.settlementTrips) row.append(mailNode("output", "trip-cost"));
+    row.append(productionButton("Odebrat", () => { row.remove(); updateSettlementTotals(); }));
+    root.append(row);
+  }
+
+  function addTrip(trip = {}) {
+    addSettlementRow(elements.settlementTrips, { ...trip }, [
+      ["name", "Auto", { maxLength: 100, required: true }],
+      ["consumption", "l / 100 km", numberOptions(100, 0.1)],
+      ["kilometres", "Celkem km", numberOptions(50000, 0.01)],
+      ["price", "Cena za litr", numberOptions(5000, 0.01)]
+    ]);
+  }
+
+  function addExpense(expense = {}) {
+    addSettlementRow(elements.settlementExpenses, { ...expense }, [
+      ["name", "Za co", { maxLength: 120, required: true }],
+      ["amount", "Částka", numberOptions(1000000, 0.01)]
+    ]);
+  }
+
+  function settlementData() {
+    return {
+      trips: Array.from(elements.settlementTrips.children, row => row.record),
+      expenses: Array.from(elements.settlementExpenses.children, row => row.record),
+      people: Array.from(elements.settlementPeople.querySelectorAll("[data-member-id]"), row => ({
+        id: row.dataset.memberId, name: row.dataset.memberName,
+        paid: row.querySelector("[data-paid]").checked, included: row.querySelector("[data-included]").checked
+      }))
+    };
+  }
+
+  function updateSettlementTotals() {
+    const event = productionEvent();
+    if (!event) return;
+    const { trips, expenses, people } = settlementData();
+    const transport = trips.reduce((sum, trip, index) => {
+      const cost = tripCost(trip) || 0;
+      elements.settlementTrips.children[index].querySelector("output").textContent = settlementMoney(cost);
+      return sum + cost;
+    }, 0);
+    const expensesTotal = expenses.reduce((sum, item) => sum + Math.round((item.amount || 0) * 100), 0);
+    const remainder = Math.round((event.feeAmount || 0) * 100) - transport - expensesTotal;
+    const selected = people.filter(person => person.included);
+    const distributable = event.feeAmount == null ? 0 : Math.max(0, remainder);
+    const share = selected.length ? Math.floor(distributable / selected.length) : 0;
+    const extra = selected.length ? distributable % selected.length : 0;
+    let index = 0;
+    people.forEach((person, rowIndex) => {
+      const row = elements.settlementPeople.children[rowIndex];
+      row.querySelector("output").textContent = person.included ? settlementMoney(share + (index++ < extra ? 1 : 0)) : "—";
+      row.querySelector("[data-paid]").disabled = !person.included || remainder <= 0;
+    });
+    elements.settlementTotals.replaceChildren(
+      mailNode("span", "", "Honorář · " + (event.feeAmount == null ? "nezadaný" : settlementMoney(Math.round(event.feeAmount * 100)))),
+      mailNode("span", "", "Cesty · " + settlementMoney(transport)),
+      mailNode("span", "", "Další výdaje · " + settlementMoney(expensesTotal)),
+      mailNode("strong", "", "Zůstatek · " + (event.feeAmount == null ? "—" : settlementMoney(remainder)))
+    );
+  }
+
+  function openSettlement(event) {
+    productionEventId = event.id;
+    elements.settlementEvent.textContent = event.name + " · " + formatEventDate(event.date);
+    elements.settlementVehicle.replaceChildren(option("", "Vyber kapelní auto"), ...vehicles().map(car => option(car.id, car.name)));
+    enhanceSelect(elements.settlementVehicle);
+    elements.addSavedTrip.disabled = true;
+    elements.settlementTrips.replaceChildren();
+    elements.settlementExpenses.replaceChildren();
+    const data = event.settlement || {};
+    (data.trips || []).forEach(addTrip);
+    (data.expenses || []).forEach(addExpense);
+    const members = new Map((data.people || []).map(person => [person.id, person]));
+    workspace.state.members.forEach(member => {
+      members.set(member.id, { ...members.get(member.id), id: member.id, name: member.name });
+    });
+    elements.settlementPeople.replaceChildren(...Array.from(members.values(), person => {
+      const row = mailNode("div", "production-share");
+      row.dataset.memberId = person.id;
+      row.dataset.memberName = person.name;
+      const included = document.createElement("input");
+      included.type = "checkbox";
+      included.checked = person.included ?? !event.settlement;
+      included.dataset.included = "";
+      const paid = document.createElement("input");
+      paid.type = "checkbox";
+      paid.checked = Boolean(person.paid);
+      paid.dataset.paid = "";
+      const memberLabel = mailNode("label", "check-row", person.name);
+      const paidLabel = mailNode("label", "check-row", "Vyplaceno");
+      memberLabel.prepend(included);
+      paidLabel.prepend(paid);
+      row.append(memberLabel, mailNode("output"), paidLabel);
+      return row;
+    }));
+    updateSettlementTotals();
+    elements.settlementDialog.showModal();
+  }
+
+  elements.settlementVehicle.addEventListener("change", () => { elements.addSavedTrip.disabled = !elements.settlementVehicle.value; });
+  elements.addSavedTrip.addEventListener("click", () => {
+    const car = vehicles().find(item => item.id === elements.settlementVehicle.value);
+    if (car) { addTrip({ name: car.name, consumption: car.consumption }); updateSettlementTotals(); }
+  });
+  elements.addOneOffTrip.addEventListener("click", () => { addTrip(); updateSettlementTotals(); });
+  elements.addSettlementExpense.addEventListener("click", () => { addExpense(); updateSettlementTotals(); });
+  elements.settlementPeople.addEventListener("change", updateSettlementTotals);
+  elements.settlementForm.addEventListener("submit", event => {
+    event.preventDefault();
+    const concert = productionEvent();
+    const data = settlementData();
+    if (data.trips.some(trip => !trip.name.trim()) || data.expenses.some(item => !item.name.trim())) {
+      showToast("Doplň názvy aut a výdajů."); return;
+    }
+    // A payout is only valid for the shares that were actually marked paid.
+    const previous = concert.settlement;
+    const oldBasis = JSON.stringify([previous?.trips, previous?.expenses, previous?.people?.filter(item => item.included).map(item => item.id)]);
+    const newBasis = JSON.stringify([data.trips, data.expenses, data.people.filter(item => item.included).map(item => item.id)]);
+    if (previous && oldBasis !== newBasis) data.people.forEach(person => { person.paid = false; });
+    concert.settlement = data;
+    elements.settlementDialog.close();
+    changed();
+  });
+
+  function stageSlotLabel(slot) {
+    return ["Vzadu", "Uprostřed", "Vpředu"][Math.floor(slot / 5)] + " · " +
+      ["vlevo", "levý střed", "střed", "pravý střed", "vpravo"][slot % 5];
+  }
+
+  function renderStageGrid() {
+    elements.stagePlanGrid.replaceChildren(...Array.from({ length: 15 }, (_, slot) => {
+      const cell = mailNode("div", "stage-cell");
+      cell.title = stageSlotLabel(slot);
+      cell.addEventListener("dragover", event => { if (stageDragIndex !== null) event.preventDefault(); });
+      cell.addEventListener("drop", event => {
+        event.preventDefault();
+        if (stageDragIndex === null) return;
+        stagePositions[stageDragIndex].slot = slot;
+        stageDragIndex = null;
+        renderStagePositions();
+        markStageDraft();
+      });
+      stagePositions.forEach((person, index) => {
+        if (person.slot !== slot) return;
+        const card = mailNode("div", "stage-person");
+        card.draggable = true;
+        card.addEventListener("dragstart", event => {
+          stageDragIndex = index;
+          event.dataTransfer.setData("text/plain", person.name);
+          event.dataTransfer.effectAllowed = "move";
+        });
+        card.addEventListener("dragend", () => { stageDragIndex = null; });
+        card.append(mailNode("strong", "", person.name || "Nová pozice"), mailNode("span", "", person.setup));
+        if (person.monitor) card.append(mailNode("small", "", "Odposlech · " + person.monitor));
+        cell.append(card);
+      });
+      return cell;
+    }));
+  }
+
+  function renderStagePositions() {
+    renderStageGrid();
+    elements.stagePlanPeople.replaceChildren(...stagePositions.map((person, index) => {
+      const row = mailNode("div", "production-row");
+      for (const [key, label] of [["name", "Jméno / pozice"], ["setup", "Nástroje a vybavení"], ["monitor", "Odposlech"]]) {
+        const { field, input } = productionField(label, person[key], { maxLength: 160, required: key === "name" });
+        input.addEventListener("input", () => { person[key] = input.value; renderStageGrid(); });
+        row.append(field);
+      }
+      const label = mailNode("label", "", "Poloha");
+      const select = document.createElement("select");
+      select.id = "stage-position-" + index;
+      select.append(...Array.from({ length: 15 }, (_, slot) => option(String(slot), stageSlotLabel(slot))));
+      select.value = String(person.slot);
+      select.addEventListener("change", () => { person.slot = Number(select.value); renderStageGrid(); markStageDraft(); });
+      label.append(select);
+      row.append(label, productionButton("Odebrat", () => { stagePositions.splice(index, 1); renderStagePositions(); markStageDraft(); }));
+      return row;
+    }));
+    elements.addStagePosition.disabled = stagePositions.length >= 40;
+    enhanceSelects(elements.stagePlanPeople);
+  }
+
+  function markStageDraft() {
+    stageSaved = false;
+    elements.publishStagePlan.disabled = true;
+  }
+
+  async function stageShare(action) {
+    if (stageSharePending) return;
+    const id = productionEventId;
+    const bandId = activeBandId;
+    stageSharePending = true;
+    elements.publishStagePlan.disabled = true;
+    elements.revokeStagePlan.disabled = true;
+    showStatus(elements.stageShareStatus, "");
+    try {
+      if (action === "publish" && !await flushWorkspace()) throw new Error("Nejdřív ulož změny koncertu.");
+      const response = await api("/stage-share", { method: "POST", body: JSON.stringify({ bandId, eventId: id, action }) });
+      if (id !== productionEventId || bandId !== activeBandId || !elements.stagePlanDialog.open) return;
+      const url = response.path ? new URL(response.path, location.origin).href : "";
+      elements.revokeStagePlan.hidden = !(response.shared || url);
+      elements.stageLinkActions.hidden = !url;
+      elements.stageLink.value = url;
+      if (url) elements.previewStageLink.href = url;
+      const message = url ? "Odkaz je připravený." : action === "revoke" ? "Odkaz byl zneplatněný." :
+        response.shared ? "Odkaz je aktivní. Pro nové sdílení můžeš vytvořit nový." : "";
+      showStatus(elements.stageShareStatus, message, true);
+    } catch (error) {
+      showStatus(elements.stageShareStatus, error.message);
+    } finally {
+      stageSharePending = false;
+      elements.publishStagePlan.disabled = !stageSaved;
+      elements.revokeStagePlan.disabled = false;
+    }
+  }
+
+  function openStagePlan(event) {
+    productionEventId = event.id;
+    const stored = event.stagePlan;
+    const form = elements.stagePlanForm;
+    const seeded = workspace.state.members.slice(0, 40).map((member, index, members) => {
+      const kit = memberInstrument(member, member.defaultInstrumentId);
+      const names = member.instruments.map(item => item.name);
+      if (member.vocals) names.push("Zpěv");
+      return { name: member.name.slice(0, 160), setup: names.join(" · ").slice(0, 160), monitor: "",
+        slot: kit.kind === "drums" ? 2 : 5 + Math.round(index * 4 / Math.max(1, members.length - 1)) + (member.vocals ? 5 : 0) };
+    });
+    stagePositions = structuredClone(stored?.positions ?? seeded);
+    form.elements.planTitle.value = stored?.title ?? "Technický rider";
+    form.elements.contact.value = stored?.contact ?? "";
+    form.elements.notes.value = stored?.notes ?? "";
+    form.elements.inputs.value = stored?.inputs ?? seeded.filter(person => person.setup).map(person => person.setup + " · " + person.name).join("\n").slice(0, 2400);
+    renderStagePositions();
+    stageSaved = Boolean(stored);
+    elements.stageLinkActions.hidden = true;
+    elements.revokeStagePlan.hidden = true;
+    elements.stagePlanDialog.showModal();
+    stageShare("status");
+  }
+
+  elements.stagePlanForm.addEventListener("input", markStageDraft);
+  elements.addStagePosition.addEventListener("click", () => {
+    if (stagePositions.length >= 40) return;
+    stagePositions.push({ name: "", setup: "", monitor: "", slot: 12 });
+    renderStagePositions();
+    markStageDraft();
+    elements.stagePlanPeople.lastElementChild?.querySelector("input")?.focus();
+  });
+  elements.stagePlanForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const concert = productionEvent();
+    const data = formPayload(event.currentTarget);
+    if (!data.planTitle.trim() || stagePositions.some(person => !person.name.trim())) {
+      showToast("Doplň název dokumentu a názvy pozic."); return;
+    }
+    concert.stagePlan = { title: data.planTitle.trim(), contact: data.contact.trim(),
+      notes: data.notes.trim(), inputs: data.inputs.trim(), positions: structuredClone(stagePositions) };
+    changed();
+    stageSaved = await flushWorkspace();
+    elements.publishStagePlan.disabled = !stageSaved || stageSharePending;
+    showStatus(elements.stageShareStatus, stageSaved ? "Stageplan je uložený." : "Uložení stageplanu se nepodařilo.", stageSaved);
+  });
+  elements.publishStagePlan.addEventListener("click", () => stageShare("publish"));
+  elements.revokeStagePlan.addEventListener("click", () => stageShare("revoke"));
+  elements.copyStageLink.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(elements.stageLink.value); showStatus(elements.stageShareStatus, "Odkaz je zkopírovaný.", true); }
+    catch (_) { elements.stageLink.select(); }
+  });
+
   function renderEvents() {
     if (!workspace) return;
     const today = SetlisterPlanning.concertDayKey();
@@ -1809,6 +2186,11 @@
 
     const state = workspace.state;
     const existing = state.events.find(item => item.id === data.eventId);
+    if (existing?.settlement && (existing.settlement.trips.length || existing.settlement.expenses.length)
+        && (existing.feeCurrency || "CZK") !== data.feeCurrency) {
+      showToast("Před změnou měny odeber náklady z vyúčtování koncertu.");
+      return;
+    }
     const showStart = parseClock(data.showStart);
     const end = SetlisterPlanning.showEnd(showStart, showDurationMinutes);
     const payload = {
@@ -1832,6 +2214,9 @@
         performanceNote: data.performanceNote.trim(), playedSongIds: [...eventPlayedSongDraft],
         plannedSongIds: [...(existing?.plannedSongIds?.length ? existing.plannedSongIds : savedSetlistById(data.setlistId)?.songIds || [])],
       });
+    }
+    if (existing?.settlement && (existing.feeAmount !== feeAmount || existing.feeCurrency !== payload.feeCurrency)) {
+      existing.settlement.people.forEach(person => { person.paid = false; });
     }
     if (existing) Object.assign(existing, payload);
     else state.events.push(payload);
@@ -2094,8 +2479,63 @@
   function openSmartOrderDialog() {
     const original = workspace.state.draft.songIds; if (original.length < 3) { showToast("Pro chytré řazení přidej alespoň tři skladby."); return; } smartOrderDraft = buildSmartOrder(); const before = orderMetrics(original); const after = orderMetrics(smartOrderDraft); const saved = { instruments: before.instruments - after.instruments, capos: before.capos - after.capos, tunings: before.tunings - after.tunings }; const parts = [saved.instruments > 0 ? "o " + saved.instruments + " méně změn nástroje" : "změny nástrojů bez zhoršení", saved.capos > 0 ? "o " + saved.capos + " méně změn kapa" : "kapa bez zhoršení", saved.tunings > 0 ? "o " + saved.tunings + " méně změn ladění" : "ladění bez zhoršení", workspace.state.draft.lockedSongIds.length ? workspace.state.draft.lockedSongIds.length + " zamčených pozic zachováno" : "žádná zamčená pozice"]; elements.smartOrderSummary.replaceChildren(...parts.map(text => { const item = document.createElement("span"); item.textContent = text; return item; })); elements.smartOrderPreview.replaceChildren(...smartOrderDraft.map((id, index) => { const song = workspace.state.songs.find(item => item.id === id); const row = document.createElement("li"); row.classList.toggle("locked", workspace.state.draft.lockedSongIds.includes(id)); const number = document.createElement("span"); number.textContent = String(index + 1).padStart(2, "0"); const title = document.createElement("strong"); title.textContent = song.title; const reason = document.createElement("small"); reason.textContent = [song.role !== "standard" ? ROLE_LABELS[song.role] : "", "Energie " + song.energy, workspace.state.draft.lockedSongIds.includes(id) ? "zamčená pozice" : ""].filter(Boolean).join(" · "); row.append(number, title, reason); return row; })); elements.smartOrderDialog.showModal();
   }
-  function liveMember() { return memberById(signedInMemberId()) || workspace?.state.members[0] || null; }
-  function isLiveLeader() { return Boolean(liveSession.liveSet?.active && liveSession.liveSet.leaderUserId === session?.user?.id); }
+  function readOfflineSet() {
+    try {
+      const snapshot = JSON.parse(localStorage.getItem(OFFLINE_SET_KEY) || "null");
+      return snapshot?.name && snapshot.songs?.length ? snapshot : null;
+    } catch (_) { return null; }
+  }
+  function enterOfflineSet(snapshot) {
+    resetLiveSet();
+    offlineSet = snapshot;
+    liveSongIds = snapshot.songs.map(song => song.id);
+    liveSongIndex = Math.max(0, Math.min(liveSongIds.length - 1, snapshot.index || 0));
+    document.body.classList.add("offline-playing");
+    showAppView("live");
+    elements.liveEmpty.hidden = true;
+    elements.liveStage.hidden = false;
+    elements.editLiveSong.hidden = true;
+    elements.toggleOfflineSet.textContent = "Ukončit offline režim";
+    elements.toggleOfflineSet.setAttribute("aria-pressed", "true");
+    elements.offlineStatus.textContent = snapshot.name + " · Uloženo v tomto zařízení";
+    elements.liveBpm.value = String(snapshot.songs[liveSongIndex].bpm || 120);
+    elements.liveMetronomeNote.textContent = "Klik pouze na tomto zařízení.";
+    elements.startSharedMetronome.textContent = "Spustit místní klik";
+    startLivePolling();
+    requestLiveWakeLock();
+    renderLiveSong();
+  }
+  async function toggleOfflineSet() {
+    if (offlineSet) {
+      if (!workspace && !navigator.onLine) { showToast("Pro návrat do aplikace se připoj k internetu."); return; }
+      offlineSet = null;
+      document.body.classList.remove("offline-playing");
+      elements.editLiveSong.hidden = false;
+      elements.startSharedMetronome.textContent = "Spustit společný klik";
+      elements.toggleOfflineSet.textContent = "Offline režim";
+      elements.toggleOfflineSet.setAttribute("aria-pressed", "false");
+      elements.offlineStatus.textContent = "";
+      resetLiveSet();
+      if (workspace) { renderLiveSetup(); startLivePolling(); }
+      else await refreshSession();
+      return;
+    }
+    const set = workspace.state.savedSetlists.find(item => "saved:" + item.id === elements.liveSetSelect.value);
+    if (!set) return;
+    const member = memberById(signedInMemberId());
+    const byId = new Map(workspace.state.songs.map(song => [song.id, song]));
+    const songs = set.songIds.map(id => byId.get(id)).filter(Boolean).map(song => ({
+      ...song, readiness: undefined, memberDetails: member ? { [member.id]: songMemberDetail(song, member.id) } : {}
+    }));
+    if (!songs.length) return;
+    const snapshot = { name: set.name, bandId: activeBandId, userId: session.user.id, member, songs, index: 0 };
+    if (liveSession.liveSet?.setlistRef === elements.liveSetSelect.value) snapshot.index = liveSongIndex;
+    try { localStorage.setItem(OFFLINE_SET_KEY, JSON.stringify(snapshot)); }
+    catch (_) { showToast("Setlist se do tohoto zařízení nepodařilo uložit."); return; }
+    enterOfflineSet(snapshot);
+  }
+  function liveMember() { if (offlineSet) return offlineSet.member; return memberById(signedInMemberId()) || workspace?.state.members[0] || null; }
+  function isLiveLeader() { return Boolean(offlineSet || liveSession.liveSet?.active && liveSession.liveSet.leaderUserId === session?.user?.id); }
   function renderLiveSetup() {
     if (!workspace) return;
     const shared = liveSession.liveSet || {};
@@ -2114,6 +2554,7 @@
   }
   function updateLiveStartState() {
     elements.startLiveSet.disabled = !elements.liveSetSelect.value;
+    elements.toggleOfflineSet.disabled = !offlineSet && !elements.liveSetSelect.value;
     elements.liveEmptyHint.textContent = elements.liveSetSelect.options.length === 1
       ? "Pro zahájení zkoušky nejdřív ulož setlist v sekci Setlist."
       : "Vyber uložený setlist a spusť zkoušku.";
@@ -2188,7 +2629,7 @@
   async function stopLiveSet() { try { const payload = await api("/live-session", { method: "POST", body: JSON.stringify({ bandId: activeBandId, action: "stop_set" }) }); applyLiveSession(payload); showToast("Společný set je ukončený."); } catch (error) { showToast(error.message); } }
   async function requestLiveWakeLock() { if (!navigator.wakeLock || document.visibilityState !== "visible" || (liveWakeLock && !liveWakeLock.released)) return; try { liveWakeLock = await navigator.wakeLock.request("screen"); } catch (_) {} }
   function renderLiveSong() {
-    const songsById = new Map(workspace.state.songs.map(song => [song.id, song]));
+    const songsById = new Map((offlineSet?.songs || workspace.state.songs).map(song => [song.id, song]));
     const songs = liveSongIds.map(id => songsById.get(id));
     const song = songs[liveSongIndex]; if (!song) { elements.liveStage.hidden = true; elements.liveEmpty.hidden = false; return; }
     const member = liveMember(); const detail = member ? songMemberDetail(song, member.id) : {}; const instrument = member ? memberInstrument(member, detail.instrumentId || member.defaultInstrumentId || "none") : null;
@@ -2264,6 +2705,21 @@
     const next = liveSongIndex + direction;
     if (next < 0 || next >= liveSongIds.length || liveMoveRequest) return;
     if (!isLiveLeader()) return;
+    if (offlineSet) {
+      liveSongIndex = next;
+      offlineSet.index = next;
+      try { localStorage.setItem(OFFLINE_SET_KEY, JSON.stringify(offlineSet)); } catch (_) {}
+      elements.liveBpm.value = String(offlineSet.songs[next].bpm || 120);
+      if (liveSession.status === "running") {
+        liveSession.bpm = Number(elements.liveBpm.value);
+        liveSession.startedAtMs = Date.now() + 100;
+        liveLastScheduledBeat = -1;
+        elements.liveSyncState.textContent = liveSession.bpm + " BPM · místní klik";
+      }
+      renderLiveSong();
+      animateLiveSong(direction);
+      return;
+    }
     const request = { bandId: activeBandId, started: Date.now() };
     liveMoveRequest = request;
     try {
@@ -2289,7 +2745,7 @@
     while (liveSession.startedAtMs + beat * interval <= horizon) { const serverBeat = liveSession.startedAtMs + beat * interval; const localWall = serverBeat - liveServerOffset - calibration; const delay = (localWall - Date.now()) / 1000; if (delay >= -.03) playLiveClick(liveAudioContext.currentTime + Math.max(.006, delay), beat % 4 === 0); liveLastScheduledBeat = beat; beat += 1; }
   }
   function applyLiveSession(payload, requestStarted = Date.now(), requestFinished = Date.now()) {
-    if (payload.revision < liveSessionRevision) return;
+    if (offlineSet || payload.revision < liveSessionRevision) return;
     const rtt = requestFinished - requestStarted;
     const measuredOffset = Number(payload.serverTimeMs) - (requestStarted + requestFinished) / 2;
     if (rtt <= liveBestRtt + 5) {
@@ -2343,7 +2799,7 @@
   }
   async function pollLiveSession() {
     const bandId = activeBandId;
-    if (!workspace || workspace.band.id !== bandId) return;
+    if (offlineSet || !workspace || workspace.band.id !== bandId) return;
     const started = Date.now();
     try {
       const payload = await api("/live-session?bandId=" + encodeURIComponent(bandId));
@@ -2352,6 +2808,18 @@
   }
   function startLivePolling() { if (!livePollTimer) livePollTimer = setInterval(pollLiveSession, 1000); if (!liveSchedulerTimer) liveSchedulerTimer = setInterval(scheduleLiveMetronome, 25); pollLiveSession(); }
   async function setSharedMetronome(action) {
+    if (offlineSet) {
+      try {
+        const running = action === "start";
+        if (running) await enableLiveAudio();
+        if (!offlineSet) return;
+        const bpm = Math.max(30, Math.min(300, Number(elements.liveBpm.value) || 120));
+        liveSession = { status: running ? "running" : "stopped", bpm, startedAtMs: running ? Date.now() + 150 : 0 };
+        liveLastScheduledBeat = -1;
+        elements.liveSyncState.textContent = running ? bpm + " BPM · místní klik" : "Metronom je zastavený";
+      } catch (error) { showToast(error.message); }
+      return;
+    }
     try { if (action === "start") await enableLiveAudio(); const bpm = Math.max(30, Math.min(300, Number(elements.liveBpm.value) || 120)); const started = Date.now(); const payload = await api("/live-session", { method: "POST", body: JSON.stringify({ bandId: activeBandId, action, bpm }) }); applyLiveSession(payload, started, Date.now()); showToast(action === "start" ? "Společný klik odstartuje za 2 sekundy." : "Společný klik je zastavený."); startLivePolling(); } catch (error) { showToast(error.message); }
   }
   function renderBandDialog() {
@@ -2808,7 +3276,7 @@
     } catch (error) { showStatus(elements.authStatus, error.message); }
     finally { submit.disabled = false; }
   });
-  elements.logoutButton.addEventListener("click", async () => { try { await api("/logout", { method: "POST", body: "{}" }); } catch (_) {} clearTimeout(mailAgentPollTimer); session = null; workspace = null; mailAgentStatus = null; mailConversation = []; setScreen("auth"); });
+  elements.logoutButton.addEventListener("click", async () => { localStorage.removeItem(OFFLINE_SET_KEY); try { await api("/logout", { method: "POST", body: "{}" }); } catch (_) {} clearTimeout(mailAgentPollTimer); session = null; workspace = null; mailAgentStatus = null; mailConversation = []; setScreen("auth"); });
   elements.createBandForm.addEventListener("submit", async event => { event.preventDefault(); showStatus(elements.onboardingStatus, "Zakládám kapelu…"); try { const payload = await api("/bands", { method: "POST", body: JSON.stringify(formPayload(event.currentTarget)) }); activeBandId = payload.band.id; localStorage.setItem(ACTIVE_BAND_KEY, activeBandId); await refreshSession(); } catch (error) { showStatus(elements.onboardingStatus, error.message); } });
   elements.joinBandForm.addEventListener("submit", async event => { event.preventDefault(); showStatus(elements.onboardingStatus, "Připojuji ke kapele…"); try { const payload = await api("/bands/join", { method: "POST", body: JSON.stringify(formPayload(event.currentTarget)) }); activeBandId = payload.band.id; localStorage.setItem(ACTIVE_BAND_KEY, activeBandId); await refreshSession(); } catch (error) { showStatus(elements.onboardingStatus, error.message); } });
   elements.appSongForm.addEventListener("submit", event => { event.preventDefault(); const payload = formPayload(event.currentTarget); const seconds = parseDuration(payload.duration); const bpm = Number(payload.bpm || 0); if (seconds < 1 || seconds > 3600) { showToast("Délku zadej jako 3:30 nebo počet sekund."); return; } if (!Number.isFinite(bpm) || bpm < 0 || bpm > 300) { showToast("BPM musí být mezi 1 a 300."); return; } workspace.state.songs.push({ id: uid("song"), title: payload.title.trim(), album: payload.album.trim(), seconds, bpm, energy: Number(payload.energy), role: payload.role, printFields: [], memberDetails: {} }); event.currentTarget.reset(); event.currentTarget.elements.duration.value = "3:30"; changed(); });
@@ -2944,6 +3412,11 @@
     try { await navigator.clipboard.writeText(elements.calendarFeedUrl.value); showToast("Odkaz zkopírován."); }
     catch (_) { elements.calendarFeedUrl.select(); }
   });
+  elements.toggleOfflineSet.addEventListener("click", toggleOfflineSet);
+  elements.offlineInfo.addEventListener("click", () => {
+    elements.offlineHelp.hidden = !elements.offlineHelp.hidden;
+    elements.offlineInfo.setAttribute("aria-expanded", String(!elements.offlineHelp.hidden));
+  });
   elements.liveSetSelect.addEventListener("change", updateLiveStartState);
   elements.editLiveSong.addEventListener("click", openLiveSongEdit);
   elements.liveSongEditForm.addEventListener("submit", saveLiveSongEdit);
@@ -2990,7 +3463,7 @@
   document.addEventListener("keydown", event => {
     const control = event.target instanceof Element &&
       event.target.closest("input, textarea, select, button, a, [contenteditable], [role=combobox]");
-    if (!["ArrowLeft", "ArrowRight", " "].includes(event.key) || event.defaultPrevented ||
+    if (!["ArrowLeft", "ArrowRight", " ", "Enter"].includes(event.key) || event.defaultPrevented ||
         event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
         elements.workspaceView.hidden || elements.liveStage.hidden || !isLiveLeader() ||
         !elements.liveView.classList.contains("active") ||

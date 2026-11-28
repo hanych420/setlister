@@ -235,7 +235,7 @@ dialog{width:min(480px,calc(100% - 30px));border:1px solid #3a3f43;border-radius
 }
 @media print{
   html,body{width:210mm;background:#fff!important;color:#000!important}
-  body>*:not(#printRoot){display:none!important}
+  body:not(.stage-public)>*:not(#printRoot){display:none!important}
   #printRoot{display:block!important}
 }
 .print-page{display:flex;box-sizing:border-box;width:210mm;min-height:296.8mm;flex-direction:column;break-after:page;padding:8mm 9mm 7mm;background:#fff;color:#000;font-family:Arial,Helvetica,sans-serif}
@@ -573,4 +573,77 @@ dialog.live-focus-dialog {
 @media screen and (max-width: 380px) {
   .library-filters,.readiness-filters {grid-template-columns:minmax(0,1fr)}
   .invoice-ico > div {display:grid;grid-template-columns:minmax(0,1fr)}
+}
+
+/* Offline performance and concert production */
+.offline-controls,.production-actions {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-block:12px}
+.offline-controls p {flex-basis:100%;margin:0;color:var(--muted);font-size:.8rem;line-height:1.5}
+.offline-controls #offlineStatus:not(:empty) {color:var(--lime)}
+.offline-info {width:40px;padding:0;font-weight:850}
+body.offline-playing .workspace {grid-template-columns:minmax(0,1fr)}
+body.offline-playing :is(.sidebar,.header-band,.user-area,.live-setup,.live-stage-heading,#rehearsalPlanner) {display:none}
+.production-actions > label {flex:1 1 180px}
+.production-actions > :is(button,a) {text-decoration:none}
+.production-rows {display:grid;gap:8px;margin-block:10px}
+.production-row {
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));align-items:end;
+  gap:10px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--bg)
+}
+.production-row > output {align-self:center;color:var(--lime);font-weight:800}
+.production-row > button {justify-self:start}
+.production-row input,.production-actions input {width:100%;min-width:0}
+.production-share,.production-totals {
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;
+  padding:12px;border:1px solid var(--line);border-radius:12px
+}
+.production-share input {appearance:auto;padding:0}
+.production-share output,.production-totals strong {color:var(--lime)}
+#bandVehicles .member {justify-content:start;gap:8px}
+#bandVehicles .member strong {margin-inline-end:auto;overflow-wrap:anywhere}
+dialog.stage-plan-dialog {width:min(1050px,calc(100% - 20px))}
+.stage-preview,.stage-sharing {padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--bg)}
+.stage-sharing {margin-top:20px}
+.stage-preview h3,.stage-sharing h3 {margin-top:0}
+.stage-grid {
+  display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;padding:8px;
+  border:1px solid #556032;border-radius:14px 14px 28px 28px;background:#171e12
+}
+.stage-cell {
+  display:flex;min-width:0;min-height:62px;flex-direction:column;gap:4px;justify-content:center;
+  border:1px dashed #515b3c;border-radius:9px;padding:3px
+}
+.stage-person {
+  display:grid;gap:4px;padding:8px;border:1px solid #859944;border-radius:7px;
+  background:#252f17;color:#f1f5e9;font-size:.78rem;overflow-wrap:anywhere
+}
+.stage-person[draggable=true] {cursor:grab}
+.stage-person span,.stage-person small {color:#d3dbc9}
+.stage-audience {
+  margin:10px 0 0;text-align:center;color:var(--muted);font-size:.72rem;
+  font-weight:850;letter-spacing:.13em;text-transform:uppercase
+}
+.stage-public main {max-width:990px;margin:auto;padding:clamp(15px,4vw,45px)}
+.stage-public header,.stage-public section {
+  margin-bottom:14px;padding:clamp(14px,3vw,26px);border:1px solid var(--line);
+  border-radius:16px;background:var(--surface);overflow-wrap:anywhere
+}
+.stage-public h1 {margin:8px 0;font-size:clamp(1.8rem,6vw,3.8rem);line-height:1.1}
+.stage-public h2 {margin:0 0 12px}
+.stage-input-list {margin:0;columns:2;padding-inline-start:22px}
+.stage-input-list li {break-inside:avoid;padding:5px 0}
+.stage-notes {white-space:pre-wrap;margin:0}
+@media screen and (max-width:600px) {
+  .production-row {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .offline-info {min-height:44px}
+  .stage-person {padding:4px;font-size:.66rem}
+  .stage-person span,.stage-person small {font-size:.62rem}
+  .stage-grid {gap:2px;padding:4px}
+  .stage-cell {padding:2px;min-height:42px}
+  .stage-input-list {columns:1}
+}
+@media print {
+  body.stage-public,body.stage-public * {color:#000!important;background:#fff!important;box-shadow:none!important}
+  body.stage-public main {max-width:none;padding:0}
+  body.stage-public header,body.stage-public section {border-color:#aaa;break-inside:avoid}
+  body.stage-public .stage-person,body.stage-public .stage-cell,body.stage-public .stage-grid {border-color:#777}
 }

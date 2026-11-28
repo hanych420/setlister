@@ -38,10 +38,11 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding
 
 if __package__:
-    from . import band_calendar, invoicing, platform_admin, public_concerts
+    from . import band_calendar, invoicing, platform_admin, public_concerts, stageplan
 else:
     import band_calendar
     import invoicing
+    import stageplan
     import platform_admin
     import public_concerts
 
@@ -365,6 +366,11 @@ def initialize_database() -> None:
             CREATE TABLE IF NOT EXISTS public_band_state (
                 band_id TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0,
                 state_json TEXT NOT NULL, updated_at TEXT NOT NULL,
+                FOREIGN KEY (band_id) REFERENCES public_bands(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS public_stage_shares (
+                band_id TEXT NOT NULL, event_id TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
+                PRIMARY KEY (band_id, event_id),
                 FOREIGN KEY (band_id) REFERENCES public_bands(id) ON DELETE CASCADE
             );
             CREATE TABLE IF NOT EXISTS public_subscriptions (
@@ -2418,6 +2424,32 @@ def valid_setlist_interludes(setlist: object) -> bool:
     return True
 
 
+def valid_concert_settlement(value: object) -> bool:
+    if not isinstance(value, dict):
+        return False
+
+    def records(key, limit):
+        entries = value.get(key)
+        return entries if isinstance(entries, list) and len(entries) <= limit and all(
+            isinstance(item, dict) for item in entries
+        ) else None
+
+    def amount(value, minimum, maximum):
+        return type(value) in (int, float) and minimum <= value <= maximum and round(value, 2) == value
+
+    trips, expenses, people = records("trips", 40), records("expenses", 40), records("people", 500)
+    if trips is None or expenses is None or people is None:
+        return False
+    return (
+        all(valid_text(item.get("name"), 100) and amount(item.get("consumption"), .1, 100)
+            and amount(item.get("kilometres"), .01, 50000) and amount(item.get("price"), .01, 5000) for item in trips)
+        and all(valid_text(item.get("name"), 120) and amount(item.get("amount"), .01, 1000000) for item in expenses)
+        and all(valid_text(item.get("id"), 160) and valid_text(item.get("name"), 160)
+                and type(item.get("included")) is bool and type(item.get("paid")) is bool for item in people)
+        and len({item["id"] for item in people}) == len(people)
+    )
+
+
 def valid_public_state(value: object) -> bool:
     if not isinstance(value, dict) or value.get("version") not in (1, 2):
         return False
@@ -2522,6 +2554,13 @@ def valid_public_state(value: object) -> bool:
     gear = defaults.get("gear", [])
     if not isinstance(gear, list) or len(gear) > 30 or not all(valid_text(label, 120) for label in gear):
         return False
+    vehicles = profile.get("vehicles", [])
+    if not isinstance(vehicles, list) or len(vehicles) > 40 or not all(
+        isinstance(car, dict) and valid_text(car.get("id"), 160) and valid_text(car.get("name"), 100)
+        and type(car.get("consumption")) in (int, float) and .1 <= car["consumption"] <= 100
+        and round(car["consumption"], 2) == car["consumption"] for car in vehicles
+    ) or len({car["id"] for car in vehicles}) != len(vehicles):
+        return False
     logo = str(profile.get("logoDataUrl") or "")
     if len(logo) > 700_000:
         return False
@@ -2535,6 +2574,10 @@ def valid_public_state(value: object) -> bool:
                 or len(str(event.get("contactPhone") or "")) > 40
                 or len(str(event.get("note") or "")) > 800
                 or len(str(event.get("performanceNote") or "")) > 800):
+            return False
+        if "settlement" in event and not valid_concert_settlement(event["settlement"]):
+            return False
+        if "stagePlan" in event and not stageplan.valid_plan(event["stagePlan"]):
             return False
         duration = event.get("showDurationMinutes")
         if duration is not None and (type(duration) is not int or not 1 <= duration < 1440):
@@ -2631,7 +2674,7 @@ def public_membership(database: sqlite3.Connection, user_id: str, band_id: str) 
 
 
 class SetlisterHandler(SimpleHTTPRequestHandler):
-    server_version = "Setlister/0.14.1"
+    server_version = "Setlister/0.15.0"
     private_prefix = "/propadleek"
     extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".webmanifest": "application/manifest+json"}
 
@@ -2928,7 +2971,7 @@ class SetlisterHandler(SimpleHTTPRequestHandler):
                 self.handle_public_oauth_callback(parse_qs(parsed.query))
             elif request_path.startswith("/calendar/feed/"):
                 self.serve_calendar_feed(request_path)
-            elif request_path.startswith("/api/app/"):
+            elif request_path.startswith(("/api/app/", "/stage/")):
                 self.handle_public_app_get(request_path, parse_qs(parsed.query))
             else:
                 self.serve_public_app_file(request_path)
@@ -2983,7 +3026,65 @@ class SetlisterHandler(SimpleHTTPRequestHandler):
             self.send_error(HTTPStatus.NOT_FOUND); return
         super().do_GET()
 
+    def render_stage_share(self, token: str) -> None:
+        with connect_db() as database:
+            record = database.execute(
+                """SELECT share.event_id, bands.name, state.state_json
+                   FROM public_stage_shares AS share JOIN public_bands AS bands ON bands.id = share.band_id
+                   JOIN public_band_state AS state ON state.band_id = share.band_id
+                   WHERE share.token_hash = ?""", (admin_token_hash(token),)).fetchone()
+        event = next((item for item in json.loads(record["state_json"]).get("events", [])
+                      if item["id"] == record["event_id"]), None) if record else None
+        if not event or not stageplan.valid_plan(event.get("stagePlan")):
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        self.send_html(HTTPStatus.OK, stageplan.shared_page(record["name"], event, event["stagePlan"], "0.15.0"))
+
+    def manage_stage_share(self) -> None:
+        user = self.require_public_user()
+        if not user:
+            return
+        try:
+            payload = self.read_json_body(4096)
+            band_id, event_id = str(payload.get("bandId") or ""), str(payload.get("eventId") or "")
+        except ValueError as error:
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+            return
+        action = payload.get("action")
+        with connect_db() as database:
+            if not public_membership(database, user["id"], band_id):
+                self.send_json(HTTPStatus.FORBIDDEN, {"error": "K této kapele nemáš přístup."})
+                return
+            row = database.execute("SELECT state_json FROM public_band_state WHERE band_id = ?", (band_id,)).fetchone()
+            event = next((item for item in json.loads(row["state_json"]).get("events", [])
+                          if item["id"] == event_id), None) if row else None
+            if not event:
+                self.send_json(HTTPStatus.NOT_FOUND, {"error": "Koncert už není dostupný."})
+                return
+            if action == "status":
+                exists = database.execute("SELECT 1 FROM public_stage_shares WHERE band_id=? AND event_id=?",
+                                          (band_id, event_id)).fetchone()
+                self.send_json(HTTPStatus.OK, {"shared": bool(exists)})
+                return
+            if action == "revoke":
+                database.execute("DELETE FROM public_stage_shares WHERE band_id=? AND event_id=?", (band_id, event_id))
+                token = ""
+            elif action == "publish" and stageplan.valid_plan(event.get("stagePlan")):
+                token = secrets.token_urlsafe(32)
+                database.execute("INSERT OR REPLACE INTO public_stage_shares VALUES (?, ?, ?)",
+                                 (band_id, event_id, admin_token_hash(token)))
+            else:
+                self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Nejdřív ulož stageplan koncertu."})
+                return
+        self.send_json(HTTPStatus.OK, {"path": "/stage/" + token if token else ""})
+
     def handle_public_app_get(self, path: str, query: dict[str, list[str]]) -> None:
+        if re.fullmatch(r"/stage/[A-Za-z0-9_-]{43}", path):
+            self.render_stage_share(path.rsplit("/", 1)[1])
+            return
+        if path.startswith("/stage/"):
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
         if path in ("/api/app/ares", "/api/app/invoices", "/api/app/invoice.pdf"):
             user = self.require_public_user()
             if user:
@@ -3322,7 +3423,7 @@ class SetlisterHandler(SimpleHTTPRequestHandler):
     def public_oauth_result_page(title: str, message: str, success: bool) -> str:
         state = "success" if success else "error"
         return f'''<!doctype html><html lang="cs"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)}</title>
-        <link rel="stylesheet" href="/styles.css?v=0.14.1"></head>
+        <link rel="stylesheet" href="/styles.css?v=0.15.0"></head>
         <body class="oauth-result {state}"><main><h1>{html.escape(title)}</h1><p>{html.escape(message)}</p><a href="/">Zpět do Setlisteru</a></main></body></html>'''
 
     def handle_oauth_callback(self, query: dict[str, list[str]]) -> None:
@@ -3508,6 +3609,9 @@ class SetlisterHandler(SimpleHTTPRequestHandler):
     def handle_public_app_post(self, path: str) -> None:
         if not self.same_origin_request():
             self.send_json(HTTPStatus.FORBIDDEN, {"error": "Neplatný původ požadavku."})
+            return
+        if path == "/api/app/stage-share":
+            self.manage_stage_share()
             return
         if path == "/api/app/password/forgot":
             self.request_password_reset()

@@ -1,6 +1,6 @@
 # Setlister — živá specifikace a prompt pro iOS / Android
 
-> Stav specifikace: 0.14.1 · aktualizováno 28. 11. 2026
+> Stav specifikace: 0.15.0 · aktualizováno 28. 11. 2026
 >
 > Tento soubor je součást produktu. Při každé funkční, vizuální nebo API změně webu musí být aktualizován ve stejném commitu. Je zdrojem pravdy pro budoucí nativní aplikace.
 >
@@ -311,6 +311,22 @@ Každé zařízení musí před prvním během uživatelským gestem povolit aud
 
 Nelze slibovat 100% sample-perfect shodu zvuku z nezávislých reproduktorů: zařízení mají rozdílné audio buffery, OS latenci a akustickou vzdálenost. Cílem je praktická synchronizace pro zkoušku. Pro kritický koncertní klik má produkt doporučit jeden zvukový master nebo centrální audio distribuci; ostatní zařízení mohou používat vizuální/haptickou indikaci.
 
+### Offline režim
+
+Vedle volby uloženého setlistu zobraz **Offline režim** a samostatnou ikonu **i** s návodem pro slabý internet. Zapnutí uloží v zařízení výběr skladeb, jejich pořadí, BPM, obecné štítky, osobní poznámky a nastavení nástrojů přihlášeného pódiového profilu. Při ztrátě sítě lze set znovu otevřít, posouvat šipkami, gesty nebo klávesami a použít místní metronom. Obnov poslední pozici. Offline posun ani klik se neposílají do společné relace. Lokální kopie se při odhlášení odstraní. Na webu service worker drží aplikační shell a data setu jsou oddělena od HTTP cache.
+
+### Stageplan a rider koncertu
+
+V kartě koncertu zobraz **Stageplan**. Nový plán předvyplň z pódiových členů, jejich nástrojů a zpěvu. Zobraz pódium na mřížce 5 × 3 s publikem dole. Polohu změň přetažením nebo dotykovým výběrem zóny. Ke každé pozici patří jméno, nástroje a odposlech. Rider umí očíslovat vstupy, zobrazit technický kontakt, požadavky a údaje o koncertu včetně času zvukovky. Vzhled používá tmavé plochy a limetkový akcent; tisk má světlé pozadí a čitelné kontrastní obrysy.
+
+Uložení používá `events[].stagePlan = {title, contact, inputs, notes, positions:[{slot,name,setup,monitor}]}` přes `PUT /api/app/band-state`. Pole `inputs` obsahuje jeden vstup na řádek, pozice `slot` jsou 0–14 v pořadí po řádcích. Veřejný odkaz ukaž až po výslovném vytvoření. Nevyžaduje přihlášení, zpřístupní pouze technický rider a základní údaje koncertu. Zneplatnění nebo tvorba nového odkazu ukončí funkčnost původního. Změny uloženého rideru se propíšou do platného odkazu.
+
+### Vyúčtování a cestovní náklady
+
+V nastavení kapely spravuj `bandProfile.vehicles = [{id,name,consumption}]`, spotřeba je v l / 100 km. V koncertu lze do vyúčtování přidat více těchto aut či jednorázová auta. U každé cesty ulož kopii jména a spotřeby, celkový počet kilometrů a cenu paliva za litr v měně honoráře. Náklad na auto je `km × spotřeba / 100 × cena za litr`, zaokrouhlený na setiny měny. Změna auta v nastavení nepřepočte dříve uložené cesty. Jde o výpočet paliva pro kapelu.
+
+`events[].settlement = {trips:[{name,consumption,kilometres,price}], expenses:[{name,amount}], people:[{id,name,included,paid}]}` se ukládá přes `PUT /api/app/band-state`. Od honoráře odečti náklady aut a další výdaje. Kladný zůstatek rozděl rovným dílem mezi vybrané členy a zaokrouhli tak, aby podíly daly dohromady celý zůstatek. Členy lze označit jako vyplacené. Po změně podkladů se označení vyplacení obnovuje podle nového výpočtu.
+
 ## Logo kapely
 
 Kapela může nahrát vlastní PNG, JPEG, WebP nebo SVG libovolného poměru stran. Po výběru souboru klient otevře editor čtvercového výřezu: uživatel obrázek posouvá tažením nebo šipkami, mění přiblížení v rozsahu 1× až 4× a může jej znovu vycentrovat. Potvrzený výřez se vyrenderuje přesně na 512 × 512 px a uloží jako kompaktní WebP; zrušení editoru zachová předchozí logo beze změny. Logo se zobrazuje vedle názvu aktivní kapely a na výtisku. Maximální uložená data URL je 700 000 znaků. Stejné chování a výsledný formát musí zachovat web, iOS i Android.
@@ -398,6 +414,8 @@ Webové API dnes používá zabezpečenou HttpOnly cookie `setlister_session`, `
 | `POST` | `/live-session` | `{bandId,action:"start|stop",bpm}` pro metronom; `{bandId,action:"start_set",setlistRef:"draft|saved:<id>"}` pro vedení setu; `{bandId,action:"set_song",songIndex}` pro posun vedoucím; `{bandId,action:"stop_set"}` pro ukončení |
 | `GET` | `/gmail/status?bandId=...` | konfigurace, role vlastníka a nejvýše dva účty se stavem/počtem zpráv |
 | `GET` | `/gmail/connect?bandId=...` | pouze vlastník; vrátí Google authorization URL se scope `gmail.readonly` |
+| `POST` | `/stage-share` | `{bandId,eventId,action:"status\|publish\|revoke"}`. Člen kapely může ověřit stav, vytvořit nový odkaz nebo zneplatnit stávající. Vrací `{shared}` nebo `{path}`. |
+| `GET` | `https://app.setlister.cz/stage/<token>` | Veřejný čtecí HTML rider s tiskovým rozložením. Zneplatněný odkaz vrací 404. |
 | `POST` | `/gmail/sync` | `{bandId,connectionId,full}`; pouze vlastník, první nebo ruční synchronizace |
 | `POST` | `/gmail/disconnect` | `{bandId,connectionId}`; pouze vlastník, smaže token i lokální index účtu |
 | `POST` | `/mail-agent/ask` | `{bandId,question,history:[{role,content}]}`; vrátí `{answer,sources}` pouze pro člena kapely |
