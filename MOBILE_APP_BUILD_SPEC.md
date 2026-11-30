@@ -1,6 +1,6 @@
 # Setlister — živá specifikace a prompt pro iOS / Android
 
-> Stav specifikace: 0.15.0 · aktualizováno 28. 11. 2026
+> Stav specifikace: 0.15.0 · aktualizováno 30. 11. 2026
 >
 > Tento soubor je součást produktu. Při každé funkční, vizuální nebo API změně webu musí být aktualizován ve stejném commitu. Je zdrojem pravdy pro budoucí nativní aplikace.
 >
@@ -36,12 +36,12 @@ Nejde o hudební přehrávač ani veřejný katalog koncertů.
 Po přihlášení zobraz spodní navigaci:
 
 - **Setlist** — právě skládaný set, repertoár k přidání, uložené sety, tisk/PDF.
-- **Repertoár** — skladby, jejich obecná metadata a osobní pokyny členů.
-- **Koncerty** — agenda a měsíční kalendář, harmonogram, honorář, fakturace, checklist, přiřazený setlist a historie hraní.
-- **Zkouška** — připravenost členů, návrh zkoušky a společně vedený průchod setlistem s osobními pokyny a metronomem.
-- **Mailový agent** — připojení Gmailů, stav synchronizace a doložený chat nad jejich obsahem.
+- **Zkouška** — společně vedený průchod setlistem, osobní pokyny, metronom, offline režim, chytrý plán a připravenost členů.
+- **Koncerty** — agenda a měsíční kalendář, harmonogram, honorář, fakturace, checklist, přiřazený setlist, historie hraní, stageplan a vyúčtování.
 - **Úkoly** — kapelní seznam s volnou kategorií, termínem, odpovědným účtem a stavem hotovo.
-- **Kapela** — logo, pódioví členové, nástroje, pozvánkový kód, účet a předplatné.
+- **Repertoár** — skladby, jejich obecná metadata, osobní pokyny členů a hromadná úprava.
+- **Mailový agent** — připojení Gmailů, stav synchronizace a doložený chat nad jejich obsahem.
+- **Kapela a účet** — logo, pódioví členové, nástroje, pozvánky, kapelní auta, účet a předplatné.
 
 Uživatel může být členem více kapel. Aktivní kapela se přepíná v hlavičce. Data různých kapel se nikdy nesmí smíchat.
 
@@ -58,7 +58,7 @@ Uživatel může být členem více kapel. Aktivní kapela se přepíná v hlavi
 
 ## Datový model kapely — schemaVersion 2
 
-Server dnes ukládá celý dokument kapely jako verzovaný JSON. Mobilní aplikace musí neznámá pole zachovat. Staré pole `venues` je vyřazené a server ho ze stavu kapely při čtení i uložení odstraňuje.
+Server dnes ukládá celý dokument kapely jako verzovaný JSON. Mobilní aplikace musí neznámá pole zachovat. Starší kapela může mít prázdný seznam aut a koncert může být bez stageplanu nebo vyúčtování. Staré pole `venues` je vyřazené a server ho ze stavu kapely při čtení i uložení odstraňuje.
 
 ```json
 {
@@ -66,6 +66,7 @@ Server dnes ukládá celý dokument kapely jako verzovaný JSON. Mobilní aplika
   "bandProfile": {
     "logoDataUrl": "data:image/webp;base64,...",
     "concertChecklistDefaults": { "gear": ["Náhradní struny"] },
+    "vehicles": [{ "id": "car-...", "name": "Dodávka", "consumption": 8.5 }],
     "invoiceSupplier": { "ico": "", "dic": "", "name": "", "address": "", "bankAccount": "", "registration": "", "vatPayer": false }
   },
   "members": [
@@ -131,6 +132,15 @@ Server dnes ukládá celý dokument kapely jako verzovaný JSON. Mobilní aplika
       "address": "Dlouhá 33, Praha",
       "feeAmount": 12000,
       "feeCurrency": "CZK",
+      "stagePlan": {
+        "title": "Technický rider", "contact": "", "inputs": "Kick – D112", "notes": "",
+        "positions": [{ "slot": 2, "name": "Petr", "setup": "Bicí", "monitor": "IEM" }]
+      },
+      "settlement": {
+        "trips": [{ "name": "Dodávka", "consumption": 8.5, "kilometres": 240, "price": 38 }],
+        "expenses": [{ "name": "Parkovné", "amount": 100 }],
+        "people": [{ "id": "member-...", "name": "Petr", "included": true, "paid": false }]
+      },
       "invoiceCustomer": { "ico": "", "dic": "", "name": "", "address": "", "country": "CZ" },
       "arrival": "16:00",
       "loadIn": "16:30",
@@ -288,14 +298,14 @@ Export je určen pro papír ležící na pódiu, proto je čitelnost důležitě
 
 ## Live zkouška
 
-V sekci Zkouška je nad společným hraním „Chytrý plán zkoušky“. Kapela vidí připravenost jednotlivých pódiových členů ke skladbě. Výchozí je neutrální „Bez hodnocení“. Volby jsou připraveno, dopilovat nebo nenacvičeno. Přihlášený propojený člen hodnotí sebe, vlastník může zvolit libovolný pódiový profil. Karta koncertu s přiřazeným setlistem ukáže počet skladeb připravených všemi členy a otevře plán pro tento setlist.
+V sekci Zkouška je „Chytrý plán zkoušky“ pod společným hraním. Přehled připravenosti je při prvním otevření sbalený. Kapela vidí připravenost jednotlivých pódiových členů ke skladbě. Výchozí je neutrální „Bez hodnocení“. Volby jsou připraveno, dopilovat nebo nenacvičeno. Přihlášený propojený člen hodnotí sebe, vlastník může zvolit libovolný pódiový profil. Karta koncertu s přiřazeným setlistem ukáže počet skladeb připravených všemi členy a otevře plán pro tento setlist.
 
-Plán vybírá z aktuálního setu, uloženého setlistu nebo celého repertoáru. Zadaný čas je 5 až 360 minut. Váha je 4 body za člena s nenacvičenou skladbou a 2 body za člena se stavem dopilovat. Při shodě rozhoduje počet nenacvičených, počet bez hodnocení a původní pořadí. Rozpočet se počítá z délky skladby a rezervy na procvičení, 3 minuty při nenacvičené skladbě, 2 při dopilování a 1 při neznámé připravenosti. Uveď odhadovaný čas a počet prioritních skladeb, které se nevešly. Plán se zobrazuje jako náhled přímo ve Zkoušce.
+Rozsah plánu je uložený setlist nebo celý repertoár. Zadaný čas je 5 až 360 minut. Váha je 4 body za člena s nenacvičenou skladbou a 2 body za člena se stavem dopilovat. Při shodě rozhoduje počet nenacvičených, počet bez hodnocení a původní pořadí. Rozpočet se počítá z délky skladby a rezervy na procvičení, 3 minuty při nenacvičené skladbě, 2 při dopilování a 1 při neznámé připravenosti. Uveď odhadovaný čas a počet prioritních skladeb, které se nevešly. Plán se zobrazuje jako náhled přímo ve Zkoušce.
 
-Uživatel může jako vedoucí spustit právě skládaný set nebo libovolný uložený setlist. Server uloží společnou aktivní skladbu pro `bandId` a všechny připojené klienty ji během nejvýše jedné sekundy převezmou. Live obrazovka má velký název aktuální skladby, pozici v setu, délku, BPM, energii a všechny společné i osobní pokyny pódiového profilu propojeného s přihlášeným účtem. Každý tedy sleduje stejnou skladbu, ale vidí svoje vlastní pokyny. Pokud účet nemá propojený profil, použije se první pódiový člen a UI to zřetelně uvede.
+Uživatel může jako vedoucí spustit libovolný uložený setlist. Server uloží společnou aktivní skladbu pro `bandId` a všechny připojené klienty ji během nejvýše jedné sekundy převezmou. Live obrazovka má velký název aktuální skladby, pozici v setu, délku, BPM, energii a všechny společné i osobní pokyny pódiového profilu propojeného s přihlášeným účtem. Každý tedy sleduje stejnou skladbu, ale vidí svoje vlastní pokyny. Pokud účet nemá propojený profil, použije se první pódiový člen a UI to zřetelně uvede.
 
 - Mezi skladbami lze přecházet tlačítky, klávesami i vodorovným swipe gestem, ale společnou pozici smí měnit pouze vedoucí setu.
-- Ostatní zařízení jsou sledující: šipky mají neaktivní a při swipe dostanou informaci, kdo set vede.
+- Ostatní zařízení sledují vedoucího a jejich šipky jsou neaktivní. Jméno vedoucího je v panelu společného hraní.
 - Člen může explicitně převzít vedení spuštěním vybraného setlistu. Vedoucí může společný set ukončit; vlastník kapely jej může ukončit také.
 - `liveSet.playedSongIds` uchovává unikátní skladby, které vedoucí během relace skutečně otevřel, v pořadí prvního navštívení. Po ukončení zůstane záznam v poslední relaci pro předvyplnění historie koncertu.
 - Po změně skladby se BPM metronomu předvyplní z dané skladby, pokud je uvedeno.
@@ -313,7 +323,7 @@ Nelze slibovat 100% sample-perfect shodu zvuku z nezávislých reproduktorů: za
 
 ### Offline režim
 
-Vedle volby uloženého setlistu zobraz **Offline režim** a samostatnou ikonu **i** s návodem pro slabý internet. Zapnutí uloží v zařízení výběr skladeb, jejich pořadí, BPM, obecné štítky, osobní poznámky a nastavení nástrojů přihlášeného pódiového profilu. Při ztrátě sítě lze set znovu otevřít, posouvat šipkami, gesty nebo klávesami a použít místní metronom. Obnov poslední pozici. Offline posun ani klik se neposílají do společné relace. Lokální kopie se při odhlášení odstraní. Na webu service worker drží aplikační shell a data setu jsou oddělena od HTTP cache.
+Vedle volby uloženého setlistu zobraz **Offline režim** a samostatnou ikonu **i** s návodem pro slabý internet. Zapnutí uloží v zařízení výběr skladeb, jejich pořadí, BPM, obecné štítky, osobní poznámky a nastavení nástrojů přihlášeného pódiového profilu. Při ztrátě sítě lze set znovu otevřít, posouvat šipkami, gesty nebo klávesami a použít místní metronom. Obnov poslední pozici. Offline posun ani klik se neposílají do společné relace. Web ukládá jednu kopii pro naposledy připravený setlist. U účtu bez propojeného pódiového profilu uloží společné údaje o skladbách. Lokální kopie se při odhlášení odstraní. Na webu service worker drží aplikační shell a data setu jsou oddělena od HTTP cache.
 
 ### Stageplan a rider koncertu
 
@@ -325,7 +335,7 @@ Uložení používá `events[].stagePlan = {title, contact, inputs, notes, posit
 
 V nastavení kapely spravuj `bandProfile.vehicles = [{id,name,consumption}]`, spotřeba je v l / 100 km. V koncertu lze do vyúčtování přidat více těchto aut či jednorázová auta. U každé cesty ulož kopii jména a spotřeby, celkový počet kilometrů a cenu paliva za litr v měně honoráře. Náklad na auto je `km × spotřeba / 100 × cena za litr`, zaokrouhlený na setiny měny. Změna auta v nastavení nepřepočte dříve uložené cesty. Jde o výpočet paliva pro kapelu.
 
-`events[].settlement = {trips:[{name,consumption,kilometres,price}], expenses:[{name,amount}], people:[{id,name,included,paid}]}` se ukládá přes `PUT /api/app/band-state`. Od honoráře odečti náklady aut a další výdaje. Kladný zůstatek rozděl rovným dílem mezi vybrané členy a zaokrouhli tak, aby podíly daly dohromady celý zůstatek. Členy lze označit jako vyplacené. Po změně podkladů se označení vyplacení obnovuje podle nového výpočtu.
+`events[].settlement = {trips:[{name,consumption,kilometres,price}], expenses:[{name,amount}], people:[{id,name,included,paid}]}` se ukládá přes `PUT /api/app/band-state`. Od honoráře odečti náklady aut a další výdaje. Kladný zůstatek rozděl rovným dílem mezi vybrané členy a zaokrouhli tak, aby podíly daly dohromady celý zůstatek. Členy lze označit jako vyplacené. Při změně honoráře, měny, výdajů, cest nebo výběru členů se dosavadní označení vyplacení vynuluje. Změna měny je dostupná po odebrání cest a výdajů z vyúčtování.
 
 ## Logo kapely
 
@@ -393,6 +403,8 @@ Webové API dnes používá zabezpečenou HttpOnly cookie `setlister_session`, `
 |---|---|---|
 | `POST` | `/register` | `{name,email,password}`; vytvoří účet a session cookie |
 | `POST` | `/login` | `{email,password}`; vytvoří session cookie |
+| `POST` | `/password/forgot` | `{email}`; vyžádá e-mail s jednorázovým odkazem na obnovu hesla. |
+| `POST` | `/password/reset` | `{token,password}`; uloží nové heslo a ukončí dosavadní relace účtu. |
 | `POST` | `/logout` | `{}`; zruší session |
 | `GET` | `/session` | vrátí `user` a seznam `bands` |
 | `POST` | `/bands` | `{name}`; založí kapelu, trial a výchozí state v2 |
@@ -411,7 +423,7 @@ Webové API dnes používá zabezpečenou HttpOnly cookie `setlister_session`, `
 | `GET` | `/repertoire-template.xlsx?bandId=...` | stáhne XLSX šablonu repertoáru; vyžaduje členství |
 | `POST` | `/import-xlsx` | `{bandId,contentBase64}`; bezpečně přečte první list a vrátí `rows` |
 | `GET` | `/live-session?bandId=...` | vrátí `serverTimeMs`, revizi, stav metronomu a `liveSet` společného průchodu |
-| `POST` | `/live-session` | `{bandId,action:"start|stop",bpm}` pro metronom; `{bandId,action:"start_set",setlistRef:"draft|saved:<id>"}` pro vedení setu; `{bandId,action:"set_song",songIndex}` pro posun vedoucím; `{bandId,action:"stop_set"}` pro ukončení |
+| `POST` | `/live-session` | `{bandId,action:"start|stop",bpm}` pro metronom; `{bandId,action:"start_set",setlistRef:"saved:<id>"}` pro vedení setu; `{bandId,action:"set_song",songIndex}` pro posun vedoucím; `{bandId,action:"stop_set"}` pro ukončení |
 | `GET` | `/gmail/status?bandId=...` | konfigurace, role vlastníka a nejvýše dva účty se stavem/počtem zpráv |
 | `GET` | `/gmail/connect?bandId=...` | pouze vlastník; vrátí Google authorization URL se scope `gmail.readonly` |
 | `POST` | `/stage-share` | `{bandId,eventId,action:"status\|publish\|revoke"}`. Člen kapely může ověřit stav, vytvořit nový odkaz nebo zneplatnit stávající. Vrací `{shared}` nebo `{path}`. |
@@ -428,7 +440,7 @@ Všechny POST/PUT požadavky posílej s `Content-Type: application/json`. Server
 - samostatné CRUD/delta endpointy místo ukládání celého dokumentu kapely;
 - upload loga jako objektový soubor namísto data URL;
 - audit log změn a bezpečné slučování konfliktů;
-- reset hesla a ověření e-mailu;
+- napojení nativní obrazovky obnovy hesla na existující API a doplnění ověření e-mailu;
 - subscription entitlement endpoint a webhooky Apple/Google/web;
 - push notifikace jen po výslovném opt-in.
 
@@ -466,6 +478,11 @@ Všechny POST/PUT požadavky posílej s `Content-Type: application/json`. Server
 18. Vlož mezi skladby dvouminutové intermezzo, přesuň jej, ulož a načti setlist. V náhledu i tisku má stejnou pozici, jeho délka vstupuje do času setu a v živé zkoušce lze přejít přímo na následující skladbu.
 19. Petr má v pořadí akustickou K1, elektrickou K2 a akustickou K4. Před třetí skladbou se zobrazí ladění „Akustická kytara · K1 → K4“ v osobním pohledu, zkoušce a osobním tisku. Ruční volba vyvolá pokyn i při stejném kapu.
 
+20. Uživatel zapne offline režim pro uložený set, přejde na druhou skladbu, odpojí síť a znovu otevře aplikaci. Set se obnoví na druhé skladbě s jeho poznámkami, fungují šipky i lokální klik. Odhlášení smaže lokální kopii.
+21. Kapela přesune pozici na stageplanu a doplní dva vstupy. Zvukař otevře veřejný rider bez přihlášení, v tisku zůstane rozmístění i číslované vstupy. Po zneplatnění odkaz vrací 404.
+22. Kapela přidá uloženou dodávku se spotřebou 8,5 l / 100 km, trasou 240 km a cenou 38 Kč / l. Náklad je 775,20 Kč. Jednorázové auto se 100 km, spotřebou 6 l / 100 km a cenou 40 Kč / l přidá 240 Kč. Doprava celkem stojí 1 015,20 Kč a odečte se od honoráře.
+23. Hromadná úprava na telefonu otevře čitelné karty skladeb, změna BPM ve dvou kartách se uloží najednou. Na široké obrazovce stejné údaje zůstávají v tabulce.
+
 ## Aktuální omezení
 
 - Veřejný Gmail agent vyžaduje produkční Google OAuth klient, ověření citlivého scope Googlu a nakonfigurovaný OpenAI API klíč; bez nich UI bezpečně ukáže, co provozovatel ještě musí doplnit.
@@ -478,13 +495,13 @@ Všechny POST/PUT požadavky posílej s `Content-Type: application/json`. Server
 
 - Vlastník může v nastavení kapely nahrát JSON zálohu verze 1 z původního Setlisteru. Při převodu použij stejný formát a slučovací pravidla jako ve webovém `setlister/app/legacy-import.js`. Ulož přes `PUT /api/app/band-state` s aktuální revizí. Přidej členy, skladby, osobní pokyny a setlisty. Oddělený rozpracovaný set archivuj mezi uložené. Existující propojení účtů, koncerty a úkoly ponech v cílové kapele.
 - Importovaná skladba bez délky má `seconds: 0` a `durationUnknown: true`. Zobraz „Délka nezadaná“, čas připočítej až po doplnění délky. Archivované skladby vynech v nabídce pro skládání, v repertoáru je zobraz volitelně a v existujících setlistech je ponech. Příznak `includeGaps` přičítá 20 s mezi skladbami a kopíruje se při uložení či načtení.
-- Při aktivní společné zkoušce má vedoucí na externí klávesnici šipku vlevo pro předchozí skladbu a šipku vpravo i mezerník pro další skladbu. Použij stejnou změnu jako přes šipky na obrazovce a zachovej psaní i ovládání formulářů.
+- Při aktivní společné zkoušce má vedoucí na externí klávesnici šipku vlevo pro předchozí skladbu a šipku vpravo, mezerník i Enter pro další skladbu. Použij stejnou změnu jako přes šipky na obrazovce a zachovej psaní i ovládání formulářů.
 
 ### Režim zkoušky a hromadná úprava repertoáru
 
 - V připravenosti přidej lokální filtry podle názvu skladby, člena a stavu (připraveno, dopilovat, nenacvičeno, bez hodnocení). Člen ve filtru omezuje zobrazené výsledky. Hodnocení se dál zapisuje za zvoleného editovatelného člena. Souhrn a návrh zkoušky používají celý zvolený rozsah.
 - Ve spuštěné společné zkoušce nabídni celou obrazovku s názvem skladby, pozicí, osobními pokyny, oběma šipkami a metronomem včetně BPM, povolení zvuku, startu, stopu a kalibrace. Otevření a návrat zachovají relaci i zvuk. Obrazovku lze zavřít bez ukončení hraní. Při změně skladby posuň kartu ve směru listování a respektuj systémové nastavení omezení animací. Posouvá vedoucí stávajícím voláním `POST /api/app/live-session` s `action: "set_song"`. Přechod na skladbu s vlastním BPM připraví hodnotu do ovládání. Běžící klik změní tempo po novém startu.
-- V repertoáru nabídni výběr jednotlivých skladeb, výběr zobrazených a počet vybraných. Otevři tabulku s jedním řádkem na skladbu a s poli název, album, délka, BPM, energie, role a společné štítky. Prázdné BPM vymaže uložené tempo. Validuj všechny změněné hodnoty a ulož je jedním `PUT /api/app/band-state` s aktuální revizí. Pokyny členů a hodnocení připravenosti patří ke skladbě a v této úpravě se nepřepisují. Při chybě uložení ponech rozepsané hodnoty v editoru.
+- V repertoáru nabídni výběr jednotlivých skladeb, výběr zobrazených a počet vybraných. Na telefonu otevři kartu s popsanými poli pro každou vybranou skladbu. Na široké obrazovce použij tabulku s jedním řádkem na skladbu. Zpřístupni název, album, délku, BPM, energii, roli a společné štítky. Prázdné BPM vymaže uložené tempo. Validuj všechny změněné hodnoty a ulož je jedním `PUT /api/app/band-state` s aktuální revizí. Pokyny členů a hodnocení připravenosti patří ke skladbě a v této úpravě se nepřepisují. Při chybě uložení ponech rozepsané hodnoty v editoru.
 
 
 ### Pozvánky, obnova účtu a úpravy zkoušky
